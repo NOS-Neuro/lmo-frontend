@@ -4,6 +4,11 @@
 // the source of truth (the API enforces it). The copy here gives the visitor
 // instant feedback. Keep the two lists in step when you change either.
 //
+// One exception: a business with no website of its own may give the main
+// profile link of its Instagram, Facebook or TikTok account
+// (instagram.com/handle, facebook.com/handle, tiktok.com/@handle). Links to a
+// single post, reel or video on those platforms are still refused.
+//
 // To block another platform, add its domain to the matching category in
 // BLOCKED_DOMAINS. A domain blocks itself and every subdomain (itch.io also
 // blocks someone.itch.io). For brands with one site per country (google.ca,
@@ -88,8 +93,41 @@ function platformMessage(label) {
   const article = /^[aeiou]/i.test(label) ? "an" : "a";
   return "That looks like " + article + " " + label + ". The scan needs your " +
     "business's own website, for example https://yourbusiness.com. No " +
-    "website yet? Contact us and we'll help.";
+    "website yet? The main link to your business's Instagram, Facebook or " +
+    "TikTok profile works too.";
 }
+
+function socialPostMessage(platform, example) {
+  return "That " + platform + " link goes to a post, video or other page, " +
+    "not a business profile. Please enter your business's own website, or " +
+    "its " + platform + " profile link, for example " + example + ".";
+}
+
+// Platforms whose profile link is accepted when a business has no website.
+export const SOCIAL_PROFILE_PLATFORMS = {
+  "instagram.com": ["Instagram", "https://www.instagram.com/yourbusiness"],
+  "facebook.com": ["Facebook", "https://www.facebook.com/yourbusiness"],
+  "tiktok.com": ["TikTok", "https://www.tiktok.com/@yourbusiness"]
+};
+
+// First path segments that are platform pages, not a profile.
+const RESERVED_PROFILE_PATHS = new Set([
+  // Instagram
+  "p", "reel", "reels", "tv", "stories", "explore", "accounts", "direct",
+  "about", "legal", "developer", "web", "s",
+  // Facebook
+  "watch", "posts", "groups", "events", "share", "story.php", "photo",
+  "photo.php", "photos", "videos", "permalink.php", "marketplace",
+  "gaming", "login", "login.php", "help", "pages", "hashtag", "search",
+  "home.php", "media", "notes", "fundraisers", "plugins", "dialog",
+  "sharer", "sharer.php", "l.php", "privacy", "policies", "business",
+  "ads", "people", "friends", "messages",
+  // TikTok
+  "video", "discover", "tag", "music", "foryou", "following", "live",
+  "t", "embed", "trending"
+]);
+
+const HANDLE = /^[A-Za-z0-9._-]{1,50}$/;
 
 const TLD_LIKE = new Set(["com", "co", "org", "net", "gov", "edu", "ac"]);
 
@@ -122,6 +160,41 @@ export function blockedPlatform(hostname) {
   return null;
 }
 
+function socialDomain(host) {
+  return Object.keys(SOCIAL_PROFILE_PLATFORMS).find(function(d) {
+    return domainMatches(host, d);
+  }) || null;
+}
+
+function isProfilePath(domain, pathname, searchParams) {
+  const segments = String(pathname || "").split("/").filter(Boolean);
+  if (domain === "facebook.com" && segments.length === 1 && segments[0] === "profile.php") {
+    return /^\d+$/.test(searchParams.get("id") || "");
+  }
+  if (segments.length !== 1) return false;
+  const handle = segments[0];
+  if (domain === "tiktok.com") {
+    return handle.charAt(0) === "@" && HANDLE.test(handle.slice(1));
+  }
+  if (RESERVED_PROFILE_PATHS.has(handle.toLowerCase())) return false;
+  return HANDLE.test(handle);
+}
+
+export function socialProfilePlatform(url) {
+  let parsed;
+  try {
+    parsed = new URL(String(url || "").trim());
+  } catch (e) {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  const domain = socialDomain(host);
+  if (domain && isProfilePath(domain, parsed.pathname, parsed.searchParams)) {
+    return SOCIAL_PROFILE_PLATFORMS[domain][0];
+  }
+  return null;
+}
+
 function isIpAddress(host) {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.indexOf(":") !== -1;
 }
@@ -137,6 +210,12 @@ export function checkWebsite(url) {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return WEBSITE_FORMAT_MESSAGE;
   if (!host || host.indexOf(".") === -1 && host.indexOf(":") === -1) return WEBSITE_FORMAT_MESSAGE;
   if (host === "localhost" || host.endsWith(".localhost") || isIpAddress(host)) return WEBSITE_FORMAT_MESSAGE;
+
+  const domain = socialDomain(host);
+  if (domain) {
+    if (isProfilePath(domain, parsed.pathname, parsed.searchParams)) return null;
+    return socialPostMessage(SOCIAL_PROFILE_PLATFORMS[domain][0], SOCIAL_PROFILE_PLATFORMS[domain][1]);
+  }
 
   const label = blockedPlatform(host);
   return label ? platformMessage(label) : null;

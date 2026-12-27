@@ -713,6 +713,7 @@ const previewHostRedirect = getPreviewHostRedirect(process.env);
   <script>
     import { calibrateScanReport } from "../lib/scan-calibration.js";
     import { describeTurnstileError } from "../lib/turnstile-state.js";
+    import { checkBusinessName, checkWebsite } from "../lib/scan-input-rules.js";
 
     const API_BASE = "https://lmo-backend.onrender.com";
 
@@ -828,6 +829,10 @@ const previewHostRedirect = getPreviewHostRedirect(process.env);
       if (sanitized.length > 100) {
         return { valid: false, message: "Business name must be less than 100 characters" };
       }
+      var nameProblem = checkBusinessName(sanitized);
+      if (nameProblem) {
+        return { valid: false, message: nameProblem };
+      }
       return { valid: true, value: sanitized };
     }
 
@@ -837,6 +842,10 @@ const previewHostRedirect = getPreviewHostRedirect(process.env);
         var urlObj = new URL(sanitized);
         if (!['http:', 'https:'].includes(urlObj.protocol)) {
           return { valid: false, message: "URL must start with http:// or https://" };
+        }
+        var websiteProblem = checkWebsite(sanitized);
+        if (websiteProblem) {
+          return { valid: false, message: websiteProblem };
         }
         return { valid: true, value: sanitized };
       } catch (e) {
